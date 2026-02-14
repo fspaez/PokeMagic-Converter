@@ -1,13 +1,20 @@
-﻿using Converter.Helpers;
+﻿using ClosedXML.Excel;
+using Converter.Helpers;
+using Converter.Model;
+using System.Drawing;
 using System.Text;
+using System.Text.RegularExpressions;
+using System.Windows.Forms;
 
 namespace Converter
 {
-    // ================================
-    // TAB 1: CONVERSOR TXT -> EXCEL
-    // ================================
     public sealed class ConverterTab : UserControl
     {
+        // EVENTO >>> para la grilla/cotizador
+        public event Action<List<CardRecord>>? RecordsConverted;
+
+        public IButtonControl AcceptButtonReference => btnConvert;
+
         private readonly TextBox txtInput = new() { ReadOnly = true };
         private readonly Button btnBrowseIn = new() { Text = "Elegir .txt..." };
         private readonly TextBox txtOutput = new() { ReadOnly = true };
@@ -16,12 +23,18 @@ namespace Converter
         private readonly CheckBox chkOpenWhenDone = new() { Text = "Abrir al finalizar" };
         private readonly RichTextBox rtbLog = new() { ReadOnly = true, BorderStyle = BorderStyle.FixedSingle };
 
-        public IButtonControl AcceptButtonReference => btnConvert;
-
         public ConverterTab()
         {
             Dock = DockStyle.Fill;
+            BuildLayout();
 
+            btnBrowseIn.Click += (_, __) => ChooseInput();
+            btnBrowseOut.Click += (_, __) => ChooseOutput();
+            btnConvert.Click += async (_, __) => await ConvertFileAsync();
+        }
+
+        private void BuildLayout()
+        {
             var lblTitle = new Label
             {
                 Text = "Conversor de TXT a Excel",
@@ -82,10 +95,6 @@ namespace Converter
             table.SetColumnSpan(panelActions, 3);
 
             Controls.Add(table);
-
-            btnBrowseIn.Click += (_, __) => ChooseInput();
-            btnBrowseOut.Click += (_, __) => ChooseOutput();
-            btnConvert.Click += async (_, __) => await ConvertFileAsync();
         }
 
         private void ChooseInput()
@@ -99,7 +108,7 @@ namespace Converter
             {
                 txtInput.Text = ofd.FileName;
                 if (string.IsNullOrWhiteSpace(txtOutput.Text))
-                    txtOutput.Text = System.IO.Path.ChangeExtension(ofd.FileName, ".xlsx");
+                    txtOutput.Text = Path.ChangeExtension(ofd.FileName, ".xlsx");
                 AppendLog($"[IN ] {ofd.FileName}");
             }
         }
@@ -110,7 +119,7 @@ namespace Converter
             {
                 Filter = "Excel Workbook|*.xlsx",
                 Title = "Elegí dónde guardar el Excel",
-                FileName = string.IsNullOrWhiteSpace(txtOutput.Text) ? "salida.xlsx" : System.IO.Path.GetFileName(txtOutput.Text),
+                FileName = string.IsNullOrWhiteSpace(txtOutput.Text) ? "salida.xlsx" : Path.GetFileName(txtOutput.Text),
                 AddExtension = true,
                 DefaultExt = "xlsx"
             };
@@ -124,7 +133,7 @@ namespace Converter
         private async Task ConvertFileAsync()
         {
             rtbLog.Clear();
-            if (!System.IO.File.Exists(txtInput.Text))
+            if (!File.Exists(txtInput.Text))
             {
                 AppendLog("⚠ Elegí un archivo de entrada válido.");
                 MessageBox.Show(FindForm(), "Elegí un archivo de entrada válido.", "Falta archivo",
@@ -145,9 +154,13 @@ namespace Converter
                 var parsed = TxtParser.ParseLines(lines);
                 AppendLog($"Procesando {parsed.Total} línea(s)… Omitidas: {parsed.Skipped}");
 
+                // Guardar Excel como hasta ahora
                 ExcelWriter.WriteCardsToExcel(txtOutput.Text, parsed.Records);
-
                 AppendLog($"✔ Archivo generado: {txtOutput.Text}");
+
+                // 👉 notificar a la grilla
+                RecordsConverted?.Invoke(parsed.Records.ToList());
+
                 if (chkOpenWhenDone.Checked)
                 {
                     try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo { FileName = txtOutput.Text, UseShellExecute = true }); }
